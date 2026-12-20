@@ -1262,6 +1262,51 @@ class DouyinCommandIntegrationTest(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual("MS4-author", payload.get("sec_uid"))
                 self.assertEqual("public-name", payload["author"]["unique_id"])
 
+                self.assertEqual("collection", payload["download_snapshot"]["aweme_detail"]["aweme_id"])
+
+    async def test_like_page_is_bounded_and_preserves_album_and_video_snapshots(self):
+        module, _ = self._load_command_module({}, [])
+        album = work("1", 100, images=[{"url_list": ["image"]}])
+        video = work("2", 90)
+        video["video"]["play_addr"] = {"url_list": ["play"]}
+        video["author"]["unrelated"] = "discard"
+        album["video"]["play_addr"] = {"url_list": ["soundtrack"]}
+
+        async def pages():
+            yield mock.Mock(_to_raw=lambda: page([album, video, work("3", 80)], has_more=1, cursor=10))
+            self.fail("the local limit was already reached")
+
+        with tempfile.TemporaryDirectory() as directory, contextlib.redirect_stdout(io.StringIO()):
+            output = Path(directory) / "list.json"
+            await module._write_list(pages(), "cookie", output, 2)
+            records = json.loads(output.read_text())
+        self.assertEqual(["image", "video"], [r["media_type"] for r in records])
+        self.assertEqual([], records[0]["video_play_addr"])
+        self.assertEqual(["play"], records[1]["video_play_addr"])
+        self.assertEqual(album["images"], records[0]["download_snapshot"]["aweme_detail"]["images"])
+        self.assertNotIn("unrelated", str(records))
+
+    async def test_unavailable_or_stalled_list_cannot_publish_partial_results(self):
+        module, _ = self._load_command_module({}, [])
+        for final in ({"status_code": 0, "aweme_list": None}, {"status_code": 1, "aweme_list": []},
+                      {"status_code": 0, "verify_required": True}, page([], has_more=1, cursor="10")):
+            async def pages():
+                yield mock.Mock(_to_raw=lambda: page([work("1", 100)], has_more=1, cursor=10))
+                yield mock.Mock(_to_raw=lambda: final)
+            with self.subTest(final=final), mock.patch.object(module, "write_to_file") as write:
+                with self.assertRaises(module.FetchCommandError):
+                    await module._write_list(pages(), "cookie", "out", 2)
+                write.assert_not_called()
+
+    async def test_write_failure_does_not_remove_previous_file_or_leave_partial_output(self):
+        module, _ = self._load_command_module({}, [])
+        with tempfile.TemporaryDirectory() as directory:
+            output = Path(directory) / "list.json"
+            output.write_text("previous")
+            self.assertFalse(module.write_to_file([object()], output))
+            self.assertEqual("previous", output.read_text())
+            self.assertEqual([output], list(Path(directory).iterdir()))
+
     async def test_cookie_probe_treats_null_collection_list_as_indeterminate(self):
         module, _ = self._load_command_module(
             {}, [], [{"status_code": 0, "collects_list": None}]

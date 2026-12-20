@@ -90,7 +90,7 @@ public class DouyinIncrementalFetchService {
 		}
 	}
 
-	private CollectFetchException structuredFetchError(String output) {
+	CollectFetchException structuredFetchError(String output) {
 		if (output == null || output.isBlank()) return null;
 		String[] lines = output.split("\\R");
 		for (int index = lines.length - 1; index >= 0; index--) {

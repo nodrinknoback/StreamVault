@@ -1449,20 +1449,12 @@ public class CollectDataService {
 	public JSONArray getDYData(CollectDataEntity entity, String monitor, String runId) throws IOException {
 		lastF2FailureDiagnosis.remove();
 		lastFetchRunContext.remove();
-		String taskout = Global.apppath + "lot" + System.getProperty("file.separator") + entity.getId() + "_"
-				+ entity.getTaskname() + ".json";
-		logger.info("[CollectTask] getDYData start runId={} id={} name={} originaladdress={} monitor={} tempFile={}",
-				runId, entity.getId(), entity.getTaskname(), entity.getOriginaladdress(), monitor, taskout);
+		if (platformCookieService.isDouyinGlobalCooldownActive()) {
+			throw new CollectFetchException("F2_COOKIE_COOLDOWN", "抖音请求处于冷却期，稍后重试");
+		}
 		String originaladdress = entity.getOriginaladdress() == null ? "" : entity.getOriginaladdress();
 		String sec_user_id = originaladdress.replaceFirst("^(post|like|recommend)", "");
-		int maxc = 80;
-
-		// if ("N".equals(monitor)) {
-		// maxc = null!= entity.getOmaxcur() ?entity.getOmaxcur():80;
-		// } else if ("Y".equals(monitor)) {
-		// maxc = null!= entity.getMaxcur() ?entity.getMaxcur():80;
-		// }
-
+		int maxc;
 		List<String> successStatuses = new ArrayList<>();
 		successStatuses.add("已完成");
 		successStatuses.add("图文已完成");
@@ -1484,15 +1476,15 @@ public class CollectDataService {
 
 		if (originaladdress.startsWith("post")) {
 			return executeDouyinListFetch(entity, runId, monitor, "post", sec_user_id, null,
-					"fetch_user_post_videos", maxc, taskout, countByDataid, successCountByDataid);
+					"fetch_user_post_videos", maxc, countByDataid, successCountByDataid);
 		}
 		if (originaladdress.startsWith("like")) {
 			return executeDouyinListFetch(entity, runId, monitor, "like", sec_user_id, null,
-					"fetch_user_like_videos", maxc, taskout, countByDataid, successCountByDataid);
+					"fetch_user_like_videos", maxc, countByDataid, successCountByDataid);
 		}
 		if (originaladdress.startsWith("recommend")) {
 			return executeDouyinListFetch(entity, runId, monitor, "recommend", sec_user_id, null,
-					"fetch_user_feed_videos", maxc, taskout, countByDataid, successCountByDataid);
+					"fetch_user_feed_videos", maxc, countByDataid, successCountByDataid);
 		}
 		if (originaladdress.startsWith("fav-")) {
 			String startTag = "fav-";
@@ -1506,80 +1498,56 @@ public class CollectDataService {
 			}
 			String content = originaladdress.substring(startIndex, endIndex).trim();
 			return executeDouyinListFetch(entity, runId, monitor, "fav", content, content,
-					"fetch_user_collects_videos", maxc, taskout, countByDataid, successCountByDataid);
+					"fetch_user_collects_videos", maxc, countByDataid, successCountByDataid);
 		}
 
-		if (originaladdress.startsWith("post")) {
-			logger.info("[CollectTask] getDYData mode=post uid={} maxc={} out={}", sec_user_id, maxc, taskout);
-			String cookie = platformCookieService.currentDouyinCookie("fetch_user_post_videos");
-			String f2cmd = CommandUtil.f2cmd(cookie, null, "fetch_user_post_videos", sec_user_id, null,
-					maxc, taskout);
-			reportF2CookieResult("抖音", cookie, f2cmd);
-			logF2Result(entity, "post", sec_user_id, maxc, f2cmd, taskout);
-			if (null != f2cmd && f2cmd.contains("stream-vault-ok")) {
-				JSONArray jsonFromFile = FileUtil.readJsonFromFile(taskout);
-				logger.info("[CollectTask] getDYData parsed count={} mode=post", jsonFromFile == null ? 0 : jsonFromFile.size());
-				Files.deleteIfExists(Paths.get(taskout));
-				return jsonFromFile;
-			}
-		}
-		if (originaladdress.startsWith("fav-")) {
-			String startTag = "fav-";
-			String endTag = "-fav";
-			int startIndex = entity.getOriginaladdress().indexOf(startTag) + startTag.length();
-			int endIndex = entity.getOriginaladdress().indexOf(endTag);
-			String content = entity.getOriginaladdress().substring(startIndex, endIndex).trim();
-			sec_user_id = sec_user_id.replaceAll(startTag + content + endTag, "");
-			logger.info("[CollectTask] getDYData mode=fav cid={} maxc={} out={}", content, maxc, taskout);
-			String cookie = platformCookieService.currentDouyinCookie("fetch_user_collects_videos");
-			String f2cmd = CommandUtil.f2cmd(cookie, null, "fetch_user_collects_videos", null, content,
-					maxc, taskout);
-			reportF2CookieResult("抖音", cookie, f2cmd);
-			logF2Result(entity, "fav", content, maxc, f2cmd, taskout);
-			if (null != f2cmd && f2cmd.contains("stream-vault-ok")) {
-				JSONArray jsonFromFile = FileUtil.readJsonFromFile(taskout);
-				logger.info("[CollectTask] getDYData parsed count={} mode=fav", jsonFromFile == null ? 0 : jsonFromFile.size());
-				Files.deleteIfExists(Paths.get(taskout));
-				return jsonFromFile;
-			}
-		}
-		// 删除文件
 		logger.error("[CollectTask] getDYData returning null id={} originaladdress={}", entity.getId(), entity.getOriginaladdress());
 		return null;
 	}
 
 	private JSONArray executeDouyinListFetch(CollectDataEntity entity, String runId, String monitor, String mode,
-			String sourceId, String cid, String functionName, int maxc, String taskout, long existingDetailCount,
+			String sourceId, String cid, String functionName, int maxc, long existingDetailCount,
 			long successDetailCount) throws IOException {
-		FetchRunContext context = new FetchRunContext(runId, entity.getId(), entity.getTaskname(),
-				entity.getOriginaladdress(), monitor, mode, sourceId, maxc, existingDetailCount, successDetailCount,
-				entity.getOmaxcur(), entity.getMaxcur(), taskout);
-		lastFetchRunContext.set(context);
-		logger.info("[CollectTask] getDYData request runId={} taskId={} mode={} sourceId={} cid={} maxc={} out={}",
-				runId, entity.getId(), mode, sourceId, cid, maxc, taskout);
 		String cookie = platformCookieService.currentDouyinCookie(functionName);
-		String f2cmd = CommandUtil.f2cmd(cookie, null, functionName,
-				"fav".equals(mode) ? null : sourceId, "fav".equals(mode) ? cid : null, maxc, taskout);
-		reportF2CookieResult(Global.platform.douyin.name(), cookie, f2cmd);
-		logF2Result(entity, runId, mode, sourceId, maxc, f2cmd, taskout, cookie);
-		if (f2cmd != null && f2cmd.contains("stream-vault-ok")) {
-			JSONArray jsonFromFile = FileUtil.readJsonFromFile(taskout);
-			logger.info("[CollectTask] getDYData parsed runId={} count={} mode={} sourceId={}",
-					runId, jsonFromFile == null ? 0 : jsonFromFile.size(), mode, sourceId);
-			logFetchSnapshotItems(entity, context, jsonFromFile, "f2-raw");
-			reportCookieDegradedFetch(entity, mode, cookie, maxc, jsonFromFile, existingDetailCount);
-			Files.deleteIfExists(Paths.get(taskout));
-			return jsonFromFile;
+		if (cookie == null || cookie.isBlank()) {
+			if (platformCookieService.hasConfiguredDouyinCookie()) {
+				throw new CollectFetchException("F2_COOKIE_COOLDOWN", "已配置的抖音 Cookie 正在冷却");
+			}
+			throw new CollectFetchException("COOKIE_MISSING", "抖音 Cookie 为空，无法抓取列表");
 		}
-		return null;
-	}
-
-	private void logF2Result(CollectDataEntity entity, String mode, String sourceId, int maxc, String f2cmd, String taskout) {
-		logF2Result(entity, null, mode, sourceId, maxc, f2cmd, taskout, null);
-	}
-
-	private void logF2Result(CollectDataEntity entity, String runId, String mode, String sourceId, int maxc, String f2cmd, String taskout) {
-		logF2Result(entity, runId, mode, sourceId, maxc, f2cmd, taskout, null);
+		// Each invocation owns its result, even when the same task runs concurrently.
+		var output = Files.createTempFile("streamvault-list-", ".json");
+		String taskout = output.toString();
+		try {
+			FetchRunContext context = new FetchRunContext(runId, entity.getId(), entity.getTaskname(),
+					entity.getOriginaladdress(), monitor, mode, sourceId, maxc, existingDetailCount, successDetailCount,
+					entity.getOmaxcur(), entity.getMaxcur(), taskout);
+			lastFetchRunContext.set(context);
+			logger.info("[CollectTask] getDYData request runId={} taskId={} mode={} sourceId={} cid={} maxc={} out={}",
+					runId, entity.getId(), mode, sourceId, cid, maxc, taskout);
+			String f2cmd = CommandUtil.f2cmd(cookie, null, functionName,
+					"fav".equals(mode) ? null : sourceId, "fav".equals(mode) ? cid : null, maxc, taskout);
+			logF2Result(entity, runId, mode, sourceId, maxc, f2cmd, taskout, cookie);
+			if (f2cmd == null || !f2cmd.contains("stream-vault-ok")) {
+				reportF2CookieResult(Global.platform.douyin.name(), cookie, f2cmd);
+				CollectFetchException error = douyinIncrementalFetchService.structuredFetchError(f2cmd);
+				if (error != null) throw error;
+				return null;
+			}
+			JSONArray items;
+			try {
+				items = JSONArray.parseArray(Files.readString(output));
+			} catch (com.alibaba.fastjson.JSONException invalid) {
+				throw new CollectFetchException("F2_PROTOCOL_ERROR", "抖音列表结果格式无效");
+			}
+			if (items == null) throw new CollectFetchException("F2_PROTOCOL_ERROR", "抖音列表结果缺失");
+			reportF2CookieResult(Global.platform.douyin.name(), cookie, f2cmd);
+			logFetchSnapshotItems(entity, context, items, "f2-raw");
+			reportCookieDegradedFetch(entity, mode, cookie, maxc, items, existingDetailCount);
+			return items;
+		} finally {
+			Files.deleteIfExists(output);
+		}
 	}
 
 	private void logF2Result(CollectDataEntity entity, String runId, String mode, String sourceId, int maxc,
@@ -2287,8 +2255,8 @@ public class CollectDataService {
 				executeIncrementalPostFetch(task, runId, triggerType);
 			} else if (address.startsWith("like") || address.startsWith("fav-")
 					|| address.startsWith("recommend")) {
-				if (douyinDataProviderService != null && (douyinDataProviderService.isDtkOnly()
-						|| douyinDataProviderService.isAuto())) {
+				// Mixed modes can use F2 for sources that DTK does not implement.
+				if (douyinDataProviderService != null && douyinDataProviderService.isDtkOnly()) {
 					throw new CollectFetchException("DTK_UNSUPPORTED_SOURCE",
 							"DTK 当前仅支持作者作品列表，不支持该收藏来源");
 				}
@@ -2590,8 +2558,8 @@ public class CollectDataService {
 			}
 			boolean canSupplySnapshot = !"BLOCKED".equals(decision) && !"DUPLICATE_OBSERVATION".equals(decision);
 			result.add(new CollectRunFetchedItem(index + 1, "douyin", workId,
-					firstNotBlank(item.getString("uid"),
-							firstNotBlank(item.getString("sec_uid"), item.getString("author_uid"))),
+					firstNotBlank(item.getString("sec_uid"),
+							firstNotBlank(item.getString("uid"), item.getString("author_uid"))),
 					item.getString("nickname"), item.getString("desc"), item.getString("create_time"), mediaType,
 					decision, processState, canSupplySnapshot ? downloadSnapshot(item) : null));
 		}

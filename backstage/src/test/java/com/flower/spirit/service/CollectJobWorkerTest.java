@@ -197,8 +197,10 @@ class CollectJobWorkerTest {
 		}
 	}
 
-	@Test
-	void cookieCooldownRaisedAfterRunStartDefersWithoutFailure() {
+	@org.junit.jupiter.params.ParameterizedTest
+	@org.junit.jupiter.params.provider.ValueSource(strings = {"F2", "AUTO"})
+	void cookieCooldownRaisedAfterRunStartDefersWithoutFailure(String mode) {
+		Global.douyinProvider = mode;
 		CollectQueueTransaction transaction = mock(CollectQueueTransaction.class);
 		CollectRunService runService = mock(CollectRunService.class);
 		CollectDataService dataService = mock(CollectDataService.class);

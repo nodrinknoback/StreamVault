@@ -31,7 +31,7 @@ finally:
     os.chdir(_f2_original_working_directory)
 
 from douyin_public import public_video_detail
-from douyin_incremental import UpstreamSchemaError, envelope, paginate
+from douyin_incremental import UpstreamSchemaError, build_download_snapshot, envelope, normalize_aweme, paginate
 
 # 解决 GBK 编码问题
 sys.stdout.reconfigure(encoding="utf-8")
@@ -1349,37 +1349,24 @@ async def run_author_probe_command(args):
         print("stream-vault-ok")
 
 def write_to_file(data, output_file: str) -> bool:
-    """
-    将数据写入文件
-    Args:
-        data: 要写入的数据
-        output_file: 输出文件路径
-    Returns:
-        bool: 是否写入成功
-    """
+    """Publish a complete file, including when the caller supplies a relative path."""
+    directory = os.path.dirname(os.path.abspath(output_file))
+    temporary = None
     try:
-        # 创建目录
-        os.makedirs(os.path.dirname(output_file), exist_ok=True)
-    except Exception as e:
-        print(f"创建目录时出错: {e}")
-        return False
-    
-    try:
-        # 删除已存在的文件
-        if os.path.exists(output_file):
-            os.remove(output_file)
-    except Exception as e:
-        print(f"删除文件时出错: {e}")
-        return False
-    
-    try:
-        # 写入新文件
-        with open(output_file, 'w', encoding='utf-8') as f:
-            json.dump(data, f, ensure_ascii=False, indent=2)
+        os.makedirs(directory, exist_ok=True)
+        with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=directory, delete=False) as f:
+            temporary = f.name
+            json.dump(data, f, ensure_ascii=False)
+        os.replace(temporary, output_file)
         return True
-    except Exception as e:
-        print(f"写入文件时出错: {e}")
+    except (OSError, TypeError, ValueError):
+        if temporary:
+            try:
+                os.unlink(temporary)
+            except OSError:
+                pass
         return False
+
 
 def _legacy_author_fields(detail):
     # Read the raw response: F2's flattened list does not expose unique_id.
@@ -1401,10 +1388,53 @@ def _legacy_author_fields(detail):
     return fields
 
 
-def _legacy_page_details(page):
-    raw = page._to_raw()
-    items = raw.get("aweme_list") if isinstance(raw, dict) else None
-    return {str(item.get("aweme_id")): item for item in (items or []) if isinstance(item, dict)}
+def _list_record(detail):
+    # Use the same snapshot as author monitoring. F2's flattened lists can
+    # lose optional fields and misclassify albums that also carry a video.
+    item = normalize_aweme(detail)
+    if not item["aweme_id"]:
+        raise UpstreamSchemaError("list item is missing aweme_id")
+    snapshot = build_download_snapshot(detail)
+    item.update(_legacy_author_fields(snapshot["aweme_detail"]))
+    item["download_snapshot"] = snapshot
+    play = snapshot["aweme_detail"].get("video", {}).get("play_addr", {})
+    item["video_play_addr"] = [] if item["media_type"] == "image" else play.get("url_list", [])
+    return item
+
+
+async def _write_list(pages, cookie, output_file, limit):
+    if limit <= 0:
+        raise ValueError("list limit must be positive")
+    items = []
+    cursors = set()
+    empty_pages = 0
+    async for page in pages:
+        raw = page._to_raw()
+        error = _response_verification_error(raw, cookie)
+        if error:
+            raise error
+        if _has_nonzero_status(raw) or not isinstance(raw, dict) or not isinstance(raw.get("aweme_list"), list):
+            raise UpstreamCommandSchemaError("Douyin list was unavailable or malformed", {})
+        works = raw["aweme_list"]
+        # Upstream may return a full page even for a request for one item.
+        for work in works[:limit - len(items)]:
+            items.append(_list_record(work))
+        if len(items) >= limit or not raw.get("has_more"):
+            break
+        empty_pages = 0 if works else empty_pages + 1
+        cursor = raw.get("max_cursor", raw.get("cursor"))
+        if empty_pages >= 3 or cursor is None or str(cursor) in cursors:
+            raise UpstreamCommandSchemaError("Douyin list pagination stalled", {})
+        cursors.add(str(cursor))
+    if not write_to_file(items, output_file):
+        raise RuntimeError("failed to write Douyin list")
+    print("stream-vault-ok")
+
+
+def _list_handler(cookie):
+    handler = DouyinHandler(douyin_kwargs(cookie))
+    handler.enable_bark = False
+    return handler
 
 
 # 获取视频信息的方法
@@ -1526,79 +1556,17 @@ async def fetch_work_data(cookie: str, aweme_id: str):
             )
         print(json.dumps(response, ensure_ascii=False))
 
-# 获取用户点赞列表方法
 async def fetch_user_like_videos(cookie: str, uid: str, maxc: str, output_file: str):
-    kwargs = {
-        "headers": {
-            "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36 Edg/130.0.0.0",
-            "Referer": "https://www.douyin.com/",
-        },
-        "timeout": 10,
-        "cookie": cookie,
-        "proxies": {"http": None, "https": None},
-    }
-    kwargs["headers"] = _douyin_headers(cookie, kwargs.get("headers"))
-    handler = DouyinHandler(kwargs)
-    setattr(handler, "enable_bark", False)
-    all_videos = []
-    async for aweme_data_list in handler.fetch_user_like_videos(
-        uid, 0,  20, int(maxc)
-    ):
-        details = _legacy_page_details(aweme_data_list)
-        videos = aweme_data_list._to_list()
-        for video in videos:
-            jsonres = {
-                "cover": [video["cover"]],
-                "aweme_id": video["aweme_id"],
-                "desc": video["desc"],
-                "video_play_addr": json.dumps(video["video_play_addr"]),
-                "nickname": video["nickname"],
-                "avatar_thumb": video['author_avatar_thumb'],
-                "uid": video["uid"],
-                "create_time": video["create_time"]
-            }
-            jsonres.update(_legacy_author_fields(details.get(str(video["aweme_id"]))))
-            all_videos.append(jsonres)
-    
-    if write_to_file(all_videos, output_file):
-        print("stream-vault-ok")
+    limit = int(maxc)
+    pages = _list_handler(cookie).fetch_user_like_videos(uid, 0, 20, limit)
+    await _write_list(pages, cookie, output_file, limit)
 
-# 获取用户视频发布列表方法
+
 async def fetch_user_post_videos(cookie: str, uid: str, maxc: str, output_file: str):
-    kwargs = {
-        "headers": {
-            "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36 Edg/130.0.0.0",
-            "Referer": "https://www.douyin.com/",
-        },
-        "timeout": 10,
-        "cookie": cookie,
-        "proxies": {"http": None, "https": None},
-    }
-    kwargs["headers"] = _douyin_headers(cookie, kwargs.get("headers"))
-    handler = DouyinHandler(kwargs)
-    setattr(handler, "enable_bark", False)
-    all_videos = []
-    async for aweme_data_list in handler.fetch_user_post_videos(
-        uid, 0, 0,  20, int(maxc)
-    ):
-        details = _legacy_page_details(aweme_data_list)
-        videos = aweme_data_list._to_list()
-        for video in videos:
-            jsonres = {
-                "cover": [video["cover"]],
-                "aweme_id": video["aweme_id"],
-                "desc": video["desc"],
-                "video_play_addr": json.dumps(video["video_play_addr"]),
-                "nickname": video["nickname"],
-                "avatar_thumb": video['author_avatar_thumb'],
-                "uid": video["uid"],
-                "create_time": video["create_time"]
-            }
-            jsonres.update(_legacy_author_fields(details.get(str(video["aweme_id"]))))
-            all_videos.append(jsonres)
-    
-    if write_to_file(all_videos, output_file):
-        print("stream-vault-ok")
+    limit = int(maxc)
+    pages = _list_handler(cookie).fetch_user_post_videos(uid, 0, 0, 20, limit)
+    await _write_list(pages, cookie, output_file, limit)
+
 
 # 获取收藏夹名称及id
 async def fetch_user_collects(cookie: str):
@@ -1702,85 +1670,19 @@ def _classify_cookie_probe_error(message: str):
     return "INDETERMINATE", "UPSTREAM_ERROR"
 
 # 获取收藏夹下的视频
-async def fetch_user_collects_videos(cookie: str, cid: str, maxc:str, output_file: str):
-    kwargs = {
-        "headers": {
-            "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36 Edg/130.0.0.0",
-            "Referer": "https://www.douyin.com/",
-        },
-        "timeout": 10,
-        "cookie": cookie,
-        "proxies": {"http": None, "https": None},
-    }
-    kwargs["headers"] = _douyin_headers(cookie, kwargs.get("headers"))
-    handler = DouyinHandler(kwargs)
-    setattr(handler, "enable_bark", False)
-    all_videos = []
-    async for collection_list in handler.fetch_user_collects_videos(
-        collects_id=cid,
-        max_cursor=0,
-        page_counts=10,
-        max_counts=int(maxc)
-    ):
-        details = _legacy_page_details(collection_list)
-        videos = collection_list._to_list()
-        for video in videos:
-            jsonres = {
-                "cover": [video["cover"]],
-                "aweme_id": video["aweme_id"],
-                "desc": video["desc"],
-                "video_play_addr": json.dumps(video["video_play_addr"]),
-                "nickname": video["nickname"],
-                "avatar_thumb": video['author_avatar_thumb'],
-                "uid": video["uid"],
-                "create_time": video["create_time"]
-            }
-            jsonres.update(_legacy_author_fields(details.get(str(video["aweme_id"]))))
-            all_videos.append(jsonres)
-    
-    if write_to_file(all_videos, output_file):
-        print("stream-vault-ok")
+async def fetch_user_collects_videos(cookie: str, cid: str, maxc: str, output_file: str):
+    limit = int(maxc)
+    pages = _list_handler(cookie).fetch_user_collects_videos(
+        collects_id=cid, max_cursor=0, page_counts=10, max_counts=limit
+    )
+    await _write_list(pages, cookie, output_file, limit)
 
 
-# 获取首页推荐
 async def fetch_user_feed_videos(cookie: str, sec_user_id: str, output_file: str):
-    print(sec_user_id)
-    kwargs = {
-        "headers": {
-            "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36 Edg/130.0.0.0",
-            "Referer": "https://www.douyin.com/",
-        },
-        "timeout": 10,
-        "cookie": cookie,
-        "proxies": {"http": None, "https": None},
-    }
-    kwargs["headers"] = _douyin_headers(cookie, kwargs.get("headers"))
-    handler = DouyinHandler(kwargs)
-    setattr(handler, "enable_bark", False)
-    all_videos = []
-    async for feed_list in handler.fetch_user_feed_videos(
-        sec_user_id,
-        max_cursor=0,
-        page_counts=10,
-        max_counts=20,
-    ):
-        details = _legacy_page_details(feed_list)
-        videos = feed_list._to_list()
-        for video in videos:
-            jsonres = {
-                "cover": [video["cover"]],
-                "aweme_id": video["aweme_id"],
-                "desc": video["desc"],
-                "video_play_addr": json.dumps(video["video_play_addr"]),
-                "nickname": video["nickname"],
-                "uid": video["uid"],
-                "create_time": video["create_time"]
-            }
-            jsonres.update(_legacy_author_fields(details.get(str(video["aweme_id"]))))
-            all_videos.append(jsonres)
-    
-    if write_to_file(all_videos, output_file):
-        print("stream-vault-ok")
+    pages = _list_handler(cookie).fetch_user_feed_videos(
+        sec_user_id, max_cursor=0, page_counts=10, max_counts=20
+    )
+    await _write_list(pages, cookie, output_file, 20)
 
 
 # 主函数
@@ -1869,22 +1771,35 @@ async def main():
 
     args = parser.parse_args()
     
+    list_commands = {
+        "fetch_user_like_videos": fetch_user_like_videos,
+        "fetch_user_post_videos": fetch_user_post_videos,
+        "fetch_user_collects_videos": fetch_user_collects_videos,
+        "fetch_user_feed_videos": fetch_user_feed_videos,
+    }
+    if args.command in list_commands:
+        try:
+            if args.command == "fetch_user_feed_videos":
+                await fetch_user_feed_videos(args.cookie, args.uid, args.output)
+            else:
+                source = args.cid if args.command == "fetch_user_collects_videos" else args.uid
+                await list_commands[args.command](args.cookie, source, args.maxc, args.output)
+        except Exception as error:
+            if isinstance(error, UpstreamSchemaError):
+                error = UpstreamCommandSchemaError("Invalid Douyin list item", {})
+            elif not isinstance(error, FetchCommandError):
+                error = _request_error(error, "Douyin list request failed", {})
+            _emit_fetch_error(error, args.cookie)
+            raise SystemExit(3) from None
+        return
     if args.command == "fetch_video":
         await fetch_video(args.cookie, args.aweme_id)
-    if args.command == "fetch_user_like_videos":
-        await fetch_user_like_videos(args.cookie, args.uid ,args.maxc, args.output)
-    if args.command == "fetch_user_post_videos":
-        await fetch_user_post_videos(args.cookie, args.uid ,args.maxc, args.output)
     if args.command == "fetch_douyin_list_incremental":
         await run_incremental_command(args)
     if args.command == "fetch_user_collects":
         await fetch_user_collects(args.cookie)
     if args.command == "probe_author_list":
         await run_author_probe_command(args)
-    if args.command == "fetch_user_collects_videos":
-        await fetch_user_collects_videos(args.cookie, args.cid ,args.maxc, args.output)
-    if args.command == "fetch_user_feed_videos":
-        await fetch_user_feed_videos(args.cookie, args.uid, args.output)
     if args.command == "fetch_post_data":
     	await fetch_post_data(args.cookie, args.aweme_id, args.output)
     if args.command == "fetch_work_data":

@@ -172,7 +172,7 @@ public class CollectJobWorker {
 			logger.info("[CollectWorker] complete jobId={} runId={} taskId={}", claim.jobId(), claim.runId(),
 					claim.taskId());
 		} catch (CollectFetchException error) {
-			if (isF2OnlyProvider() && "F2_COOKIE_COOLDOWN".equals(error.getErrorCode())) {
+			if ("F2_COOKIE_COOLDOWN".equals(error.getErrorCode())) {
 				deferForCooldown(claim, error.getErrorCode(), rootMessage(error));
 				return;
 			}

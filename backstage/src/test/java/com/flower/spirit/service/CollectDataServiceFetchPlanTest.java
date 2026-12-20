@@ -22,6 +22,8 @@ import java.util.Set;
 
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.junit.jupiter.api.io.TempDir;
 import org.mockito.ArgumentCaptor;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -466,14 +468,22 @@ class CollectDataServiceFetchPlanTest {
 				org.mockito.ArgumentMatchers.eq(String.class), anyString(), anyString(), anyString());
 	}
 
-	@Test
-	void legacyLikeFetchStoresAPlanWithoutEnteringPerItemDownload() throws Exception {
+	@ParameterizedTest
+	@ValueSource(strings = {"likeMS4-author", "fav-123-fav", "recommendMS4-author"})
+	void mixedProviderUsesF2ForListOnlySources(String address) throws Exception {
+		DouyinDataProviderService provider = mock(DouyinDataProviderService.class);
+		when(provider.isAuto()).thenReturn(true);
+		ReflectionTestUtils.setField(service, "douyinDataProviderService", provider);
 		CollectDataEntity task = postTask(new java.util.Date());
-		task.setOriginaladdress("likeMS4-author");
+		task.setOriginaladdress(address);
 		when(taskDao.findById(7)).thenReturn(Optional.of(task));
 		when(queryService.findKnownWorkIds(7)).thenReturn(Set.of("known-1"));
 		JSONArray fetched = new JSONArray();
-		fetched.add(work("new-1", "200", "video"));
+		JSONObject video = work("new-1", "200", "video");
+		video.put("sec_uid", "MS4-video-author");
+		video.put("uid", "123");
+		video.put("download_snapshot", JSONObject.parseObject("{'aweme_detail':{'aweme_id':'new-1'}}"));
+		fetched.add(video);
 		fetched.add(work("known-1", "100", "image"));
 		service = spy(service);
 		doReturn(fetched).when(service).getDYData(task, "Y", "collect-run-95");
@@ -489,9 +499,42 @@ class CollectDataServiceFetchPlanTest {
 		assertThat(items.getValue()).extracting(CollectRunFetchedItem::workId,
 				CollectRunFetchedItem::processState)
 				.containsExactly(tuple("new-1", "QUEUED"), tuple("known-1", "SKIPPED_EXISTING"));
+		verify(runService).updateProvider(95L, "F2", null);
+		assertThat(items.getValue().get(0).metadataSnapshot()).contains("new-1");
+		assertThat(items.getValue().get(0).authorUid()).isEqualTo("MS4-video-author");
 		assertThat(watermark.getValue().publishTime()).isNull();
 		verify(fetchService, never()).fetch(any());
 		verifyNoInteractions(videoDataService, hlsTranscodeService);
+	}
+
+	@Test
+	void dtkOnlyDoesNotSilentlySwitchToF2ForLikes() {
+		DouyinDataProviderService provider = mock(DouyinDataProviderService.class);
+		when(provider.isDtkOnly()).thenReturn(true);
+		ReflectionTestUtils.setField(service, "douyinDataProviderService", provider);
+		CollectDataEntity task = postTask(null);
+		task.setOriginaladdress("likeMS4-author");
+		when(taskDao.findById(7)).thenReturn(Optional.of(task));
+		org.assertj.core.api.Assertions.assertThatThrownBy(() -> service.executeQueuedCollectTask(7, 96L))
+				.isInstanceOfSatisfying(CollectFetchException.class,
+						e -> assertThat(e.getErrorCode()).isEqualTo("DTK_UNSUPPORTED_SOURCE"));
+		verifyNoInteractions(cookieService);
+	}
+
+	@ParameterizedTest
+	@ValueSource(strings = {"missing", "global", "pool"})
+	void likesDoNotLaunchWithUnavailableCookie(String state) {
+		ReflectionTestUtils.setField(service, "collectDataDetailDao",
+				mock(com.flower.spirit.dao.CollectdDataDetailDao.class));
+		CollectDataEntity task = postTask(null);
+		task.setOriginaladdress("likeMS4-author");
+		when(cookieService.isDouyinGlobalCooldownActive()).thenReturn("global".equals(state));
+		when(cookieService.currentDouyinCookie(anyString())).thenReturn("");
+		when(cookieService.hasConfiguredDouyinCookie()).thenReturn("pool".equals(state));
+		org.assertj.core.api.Assertions.assertThatThrownBy(() -> service.getDYData(task, "Y", "test"))
+				.isInstanceOfSatisfying(CollectFetchException.class,
+						e -> assertThat(e.getErrorCode()).isEqualTo("missing".equals(state)
+								? "COOKIE_MISSING" : "F2_COOKIE_COOLDOWN"));
 	}
 
 	@SuppressWarnings({ "rawtypes", "unchecked" })

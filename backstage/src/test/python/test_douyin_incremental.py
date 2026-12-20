@@ -351,6 +351,41 @@ class DownloadSnapshotTest(unittest.TestCase):
 
 
 class IncrementalPaginatorTest(unittest.IsolatedAsyncioTestCase):
+    async def test_only_distinct_unpinned_tail_items_establish_known_boundary(self):
+        for first in ([work("a", 60), work("a", 60)],
+                      [{**work("a", 60), "is_top": 1}, work("b", 50)],
+                      [work("a", 60), work("b", 50), work("new", 110)]):
+            with self.subTest(first_page=[item["aweme_id"] for item in first]):
+                fetch = fake_fetch([page(first, has_more=1, cursor=10),
+                                    page([work("later", 90)], has_more=0, cursor=0)])
+                result = await paginate(fetch, {"a", "b"}, 100, 2, 20, 3, "incremental",
+                                        backfill_complete=True, backfill_clean_passes=2)
+                self.assertEqual([0, 10], fetch.requested_cursors)
+                self.assertIn("later", result["newWorkIds"])
+
+    async def test_known_tail_still_stops_a_completed_backfill(self):
+        fetch = fake_fetch([page([work("new", 110), work("a", 60), work("b", 50)], has_more=1, cursor=10)])
+        result = await paginate(fetch, {"a", "b"}, 100, 2, 20, 3, "incremental",
+                                backfill_complete=True, backfill_clean_passes=2)
+        self.assertEqual("KNOWN_BOUNDARY", result["outcome"])
+        self.assertEqual(["new"], result["newWorkIds"])
+
+    async def test_cursor_cycle_is_bounded_even_with_work_and_mixed_cursor_types(self):
+        fetch = fake_fetch([page([work("a", 60)], has_more=1, cursor=10),
+                            page([work("b", 50)], has_more=1, cursor="0")])
+        result = await paginate(fetch, set(), None, 2, 500, 3, "initial")
+        self.assertEqual("CURSOR_CYCLE", result["outcome"])
+        self.assertEqual([0, 10], fetch.requested_cursors)
+        self.assertEqual(2, result["pagesFetched"])
+        self.assertFalse(result["backfillComplete"])
+
+    async def test_backfill_may_restart_at_same_cursor_in_different_phase(self):
+        fetch = fake_fetch([page([work("a", 60)], has_more=1, cursor=10),
+                            page([work("a", 60), work("older", 50)], has_more=0, cursor=0)])
+        result = await paginate(fetch, {"a"}, 100, 1, 20, 3, "incremental")
+        self.assertEqual([0, 0], fetch.requested_cursors)
+        self.assertEqual(["older"], result["newWorkIds"])
+
     async def test_rejects_invalid_configuration_before_fetch(self):
         cases = [
             ("mode", "unknown"),

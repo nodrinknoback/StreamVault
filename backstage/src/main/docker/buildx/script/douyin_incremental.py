@@ -440,7 +440,7 @@ async def paginate(
     )
     cursor = stored_backfill_cursor if phase in ("BACKFILL", "VERIFY") else 0
     known_streak = 0
-    head_boundary_reached = False
+    requested_cursors = set()
     diagnostics = {
         "pages": [],
         "lastResponseSummary": None,
@@ -469,6 +469,12 @@ async def paginate(
         )
 
     for page_number in range(1, max_pages + 1):
+        # A backfill can legitimately restart at the head cursor. Within one
+        # phase, however, revisiting a cursor can loop for hundreds of requests.
+        key = (phase, int(cursor))
+        if key in requested_cursors:
+            return finish("CURSOR_CYCLE", page_number - 1, cursor)
+        requested_cursors.add(key)
         request_cursor = cursor
         raw = await fetch_page(cursor)
         aweme_list, has_more, next_cursor = _validate_page(raw, cursor)
@@ -541,9 +547,8 @@ async def paginate(
             if snapshot is not None:
                 item["download_snapshot"] = snapshot
             work_id = item["aweme_id"]
-            known = bool(work_id) and (
-                work_id in known_ids or work_id in seen_work_ids
-            )
+            duplicate = work_id in seen_work_ids
+            known = bool(work_id) and (work_id in known_ids or duplicate)
             item["knownAtFetch"] = known
             observed.append(item)
             if work_id:
@@ -554,12 +559,13 @@ async def paginate(
                 if work_id:
                     new_ids.append(work_id)
                     selected.append(item)
-            elif phase == "HEAD" and parsed_watermark is not None:
+            elif (phase == "HEAD" and parsed_watermark is not None and not duplicate
+                  and raw_work.get("is_top") not in (True, 1, "1")):
+                # Only distinct, non-pinned works in the chronological stream
+                # are evidence that we reached the previous scan.
                 publish_time = _parse_nonnegative_epoch(item["create_time"])
                 if publish_time is not None and publish_time <= parsed_watermark:
                     known_streak += 1
-                    if known_streak >= known_boundary:
-                        head_boundary_reached = True
                 else:
                     known_streak = 0
 
@@ -576,7 +582,8 @@ async def paginate(
                     progress_clean_passes = 0
                 return finish("BATCH_LIMIT", page_number, next_cursor)
 
-        if phase == "HEAD" and head_boundary_reached:
+        # A later, previously unseen item invalidates an earlier streak.
+        if phase == "HEAD" and known_streak >= known_boundary:
             if progress_complete:
                 return finish("KNOWN_BOUNDARY", page_number, next_cursor)
             phase = "BACKFILL"

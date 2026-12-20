@@ -153,6 +153,8 @@ class CollectDataServiceFetchPlanTest {
 	@Test
 	void sourceChangeDiscardsPersistedBackfillState() {
 		CollectDataEntity task = postTask(new java.util.Date());
+		task.setOriginaladdress("posthttps://www.douyin.com/user/MS4-author?tab=post");
+		task.setLastSeenPublishTime("12345");
 		task.setBackfillSourceId("MS4-old-author");
 		task.setBackfillCursor("480");
 		task.setBackfillComplete(1);
@@ -167,6 +169,7 @@ class CollectDataServiceFetchPlanTest {
 		ArgumentCaptor<DouyinFetchRequest> request = ArgumentCaptor.forClass(DouyinFetchRequest.class);
 		verify(fetchService).fetch(request.capture());
 		assertThat(request.getValue().secUserId()).isEqualTo("MS4-author");
+		assertThat(request.getValue().lastSeenPublishTime()).isNull();
 		assertThat(request.getValue().backfillCursor()).isNull();
 		assertThat(request.getValue().backfillComplete()).isFalse();
 		assertThat(request.getValue().backfillVerifying()).isFalse();

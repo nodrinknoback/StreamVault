@@ -1,8 +1,22 @@
 package com.flower.spirit.utils;
 
+import java.util.regex.Pattern;
+
 import com.flower.spirit.platform.PlatformCatalog;
 
 public final class AuthorIdentityUtil {
+
+	private static final Pattern DOUYIN_PROFILE = Pattern.compile(
+			"(?i:https?://(?:www\\.)?douyin\\.com)/user/(MS4[A-Za-z0-9_-]+)/?(?:[?#].*)?");
+
+	/** Accept a bare id or a Douyin profile URL. Never send a URL or its query as a user id. */
+	public static String douyinSourceId(String value) {
+		String source = trimToNull(value);
+		if (source == null) return null;
+		if (source.matches("[A-Za-z0-9_-]+")) return source;
+		var profile = DOUYIN_PROFILE.matcher(source);
+		return profile.matches() ? profile.group(1) : null;
+	}
 
 	private AuthorIdentityUtil() {
 	}

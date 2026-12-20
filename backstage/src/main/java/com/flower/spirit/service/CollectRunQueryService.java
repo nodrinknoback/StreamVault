@@ -20,6 +20,7 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 
 import com.alibaba.fastjson.JSON;
+import com.flower.spirit.utils.AuthorIdentityUtil;
 
 @Service
 public class CollectRunQueryService {
@@ -240,7 +241,8 @@ public class CollectRunQueryService {
 		if (address.startsWith("post") || address.startsWith("like") || address.startsWith("recommend")) {
 			address = address.replaceFirst("^(post|like|recommend)", "");
 		}
-		if (address.matches("MS4wLjAB[A-Za-z0-9_-]{20,}")) result.put("authorSecUid", address);
+		String id = AuthorIdentityUtil.douyinSourceId(address);
+		if (id != null && id.matches("MS4wLjAB[A-Za-z0-9_-]{20,}")) result.put("authorSecUid", id);
 		return result;
 	}
 

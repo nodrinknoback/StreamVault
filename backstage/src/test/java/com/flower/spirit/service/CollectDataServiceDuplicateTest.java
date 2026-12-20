@@ -45,14 +45,16 @@ class CollectDataServiceDuplicateTest {
 		ReflectionTestUtils.setField(service, "quartzTaskService", quartzTaskService);
 	}
 
-	@Test
-	void rejectsSameCanonicalPlatformAndNormalizedAddress() {
+	@org.junit.jupiter.params.ParameterizedTest
+	@org.junit.jupiter.params.provider.ValueSource(strings = {" POSTMS4wLjAB-existing ",
+			"posthttps://www.douyin.com/user/MS4wLjAB-existing?tab=post"})
+	void rejectsSameCanonicalPlatformAndNormalizedAddress(String address) {
 		CollectDataEntity existing = task("douyin", "postMS4wLjAB-existing", "已有任务");
 		existing.setId(12);
 		existing.setTaskstatus("运行中");
 		when(collectdDataDao.findByNormalizedOriginalAddress("postMS4wLjAB-existing"))
 				.thenReturn(List.of(existing));
-		CollectDataEntity requested = task("抖音", " POSTMS4wLjAB-existing ", "重复任务");
+		CollectDataEntity requested = task("抖音", address, "重复任务");
 
 		AjaxEntity result = service.saveCollectData(requested);
 

@@ -157,7 +157,7 @@ public class DouyinIncrementalFetchService {
 		JSONArray items = requireArray(object, "items");
 		JSONArray newWorkIds = requireArray(object, "newWorkIds");
 		String outcome = requireString(object, "outcome");
-		if ("EMPTY_PAGINATION".equals(outcome) || "MAX_PAGE_GUARD".equals(outcome)) {
+		if (Set.of("EMPTY_PAGINATION", "MAX_PAGE_GUARD", "CURSOR_CYCLE").contains(outcome)) {
 			throw new CollectFetchException("F2_PAGINATION_INCOMPLETE",
 					"F2 作者作品分页未完整：" + outcome + "；本轮不按成功处理");
 		}

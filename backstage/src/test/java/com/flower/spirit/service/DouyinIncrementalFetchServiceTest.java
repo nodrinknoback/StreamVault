@@ -267,7 +267,7 @@ class DouyinIncrementalFetchServiceTest {
 	void rejectsIncompletePaginationOutcomesInsteadOfTreatingThemAsSuccess() {
 		FakeRunner runner = new FakeRunner();
 		DouyinIncrementalFetchService service = new DouyinIncrementalFetchService(runner);
-		for (String outcome : Set.of("EMPTY_PAGINATION", "MAX_PAGE_GUARD")) {
+		for (String outcome : Set.of("EMPTY_PAGINATION", "MAX_PAGE_GUARD", "CURSOR_CYCLE")) {
 			runner.resultJson = """
 					{"items":[],"newWorkIds":[],"outcome":"%s","pagesFetched":4,
 					 "emptyPages":2,"lastCursor":"cursor","diagnostics":{}}

@@ -7,6 +7,18 @@ import org.junit.jupiter.api.Test;
 class AuthorIdentityUtilTest {
 
 	@Test
+	void acceptsProfileLinksWithoutPassingQueryOrLookalikeHostsToTheWorker() {
+		String uid = "MS4wLjAB_A-post-like";
+		assertThat(AuthorIdentityUtil.douyinSourceId("  " + uid + " ")).isEqualTo(uid);
+		assertThat(AuthorIdentityUtil.douyinSourceId("https://www.douyin.com/user/" + uid + "/?tab=like#top"))
+				.isEqualTo(uid);
+		assertThat(AuthorIdentityUtil.douyinSourceId("https://douyin.com/user/" + uid)).isEqualTo(uid);
+		assertThat(AuthorIdentityUtil.douyinSourceId("https://douyin.com.invalid/user/" + uid)).isNull();
+		assertThat(AuthorIdentityUtil.douyinSourceId("https://www.douyin.com/video/" + uid)).isNull();
+		assertThat(AuthorIdentityUtil.douyinSourceId("https://www.douyin.com/user/" + uid + "/extra")).isNull();
+	}
+
+	@Test
 	void douyinUsesSecUidAndRejectsNumericUid() {
 		assertThat(AuthorIdentityUtil.canonicalAuthorUid("抖音", "84583932458", "MS4wLjABAAAAstable"))
 				.isEqualTo("MS4wLjABAAAAstable");

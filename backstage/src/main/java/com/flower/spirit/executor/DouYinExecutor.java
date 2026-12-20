@@ -431,7 +431,7 @@ public class DouYinExecutor {
 		if (uid.startsWith("fav-")) {
 			return null;
 		}
-		return uid.isEmpty() ? null : uid;
+		return AuthorIdentityUtil.douyinSourceId(uid);
 	}
 
 }

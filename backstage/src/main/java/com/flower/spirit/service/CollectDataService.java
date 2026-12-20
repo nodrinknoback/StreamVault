@@ -214,9 +214,9 @@ public class CollectDataService {
 		if (entity == null) {
 			return new AjaxEntity(Global.ajax_uri_error, "收藏任务不能为空", null);
 		}
-		String originalAddress = normalizeCollectAddress(entity.getOriginaladdress());
+		String originalAddress = normalizeCollectAddress(entity.getOriginaladdress(), entity.getPlatform());
 		if (originalAddress == null) {
-			return new AjaxEntity(Global.ajax_uri_error, "收藏任务来源地址不能为空", null);
+			return new AjaxEntity(Global.ajax_uri_error, "请填写有效的收藏任务来源地址", null);
 		}
 		entity.setOriginaladdress(originalAddress);
 		entity.setPlatform(trimToNull(entity.getPlatform()));
@@ -339,14 +339,19 @@ public class CollectDataService {
 				.orElse(normalized.toLowerCase(Locale.ROOT));
 	}
 
-	private String normalizeCollectAddress(String address) {
+	private String normalizeCollectAddress(String address, String platform) {
 		String normalized = trimToNull(address);
 		if (normalized == null) {
 			return null;
 		}
 		for (String prefix : List.of("bili-seaarc-", "bili-fav-", "bili-arc-", "recommend", "post", "like", "fav-")) {
 			if (normalized.regionMatches(true, 0, prefix, 0, prefix.length())) {
-				return prefix + normalized.substring(prefix.length()).trim();
+				String source = normalized.substring(prefix.length()).trim();
+				if (("post".equals(prefix) || "like".equals(prefix)) && "douyin".equals(normalizeCollectPlatform(platform))) {
+					String id = AuthorIdentityUtil.douyinSourceId(source);
+					return id == null ? null : prefix + id;
+				}
+				return prefix + source;
 			}
 		}
 		return normalized;
@@ -1454,6 +1459,9 @@ public class CollectDataService {
 		}
 		String originaladdress = entity.getOriginaladdress() == null ? "" : entity.getOriginaladdress();
 		String sec_user_id = originaladdress.replaceFirst("^(post|like|recommend)", "");
+		if (originaladdress.startsWith("post") || originaladdress.startsWith("like")) {
+			sec_user_id = requireDouyinSourceId(sec_user_id);
+		}
 		int maxc;
 		List<String> successStatuses = new ArrayList<>();
 		successStatuses.add("已完成");
@@ -2292,7 +2300,8 @@ public class CollectDataService {
 		int batchLimit = mode == DouyinFetchMode.INITIAL ? firstFetchLimit(task)
 				: mode == DouyinFetchMode.INCREMENTAL ? incrementalFetchLimit(task) : 0;
 		String currentSourceId = sourceId(task);
-		boolean sameBackfillSource = currentSourceId.equals(task.getBackfillSourceId());
+		boolean sameBackfillSource = currentSourceId.equals(AuthorIdentityUtil.douyinSourceId(task.getBackfillSourceId()));
+		boolean changedSource = hasText(task.getBackfillSourceId()) && !sameBackfillSource;
 		boolean invalidBackfillState = sameBackfillSource && !validPersistedBackfillState(task);
 		if (invalidBackfillState) {
 			int repairedRows = collectRunService.repairInvalidBackfillState(task.getId());
@@ -2323,7 +2332,7 @@ public class CollectDataService {
 		int maxPages = mode == DouyinFetchMode.AUDIT || backfillVerifying
 				? auditMaxPages : effectiveIncrementalMaxPages(batchLimit);
 		DouyinFetchRequest request = new DouyinFetchRequest(currentSourceId, knownIds,
-				task.getLastSeenPublishTime(), incrementalKnownBoundary,
+				changedSource ? null : task.getLastSeenPublishTime(), incrementalKnownBoundary,
 				maxPages, emptyPageLimit, mode, batchLimit, backfillCursor,
 				backfillComplete, backfillVerifying, backfillCleanPasses, cookie);
 		String initialProviderPath = dtkMode || (autoMode && (cookie == null || cookie.isBlank())) ? "DTK" : "F2";
@@ -2665,8 +2674,12 @@ public class CollectDataService {
 
 	private String sourceId(CollectDataEntity task) {
 		String address = valueOrEmpty(task.getOriginaladdress());
-		String sourceId = address.startsWith("post") ? address.substring(4).trim() : "";
-		if (sourceId.isEmpty()) throw new CollectFetchException("INVALID_SOURCE", "抖音作者 UID 为空");
+		return requireDouyinSourceId(address.startsWith("post") ? address.substring(4) : null);
+	}
+
+	private static String requireDouyinSourceId(String value) {
+		String sourceId = AuthorIdentityUtil.douyinSourceId(value);
+		if (sourceId == null) throw new CollectFetchException("INVALID_SOURCE", "请填写抖音作者 ID 或完整的作者主页链接");
 		return sourceId;
 	}
 
@@ -2895,7 +2908,7 @@ public class CollectDataService {
 		if (!hasText(source)) {
 			return null;
 		}
-		String value = source.trim().replaceFirst("^(post|like|recommend)", "");
+		String value = AuthorIdentityUtil.douyinSourceId(source.trim().replaceFirst("^(post|like|recommend)", ""));
 		return AuthorIdentityUtil.isDouyinSecUid(value) ? value : null;
 	}
 

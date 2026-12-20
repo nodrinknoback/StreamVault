@@ -55,6 +55,11 @@ public class MediaPathService {
 		Path publicLocal = toLocalPath(storedPath);
 		Path candidate = publicLocal != null ? publicLocal : Path.of(storedPath.trim());
 		if (!candidate.isAbsolute()) {
+			// A Windows drive or UNC path is not relative media on a Linux host.
+			String portable = storedPath.trim().replace('\\', '/');
+			if (portable.matches("[A-Za-z]:/.*") || portable.startsWith("//")) {
+				throw new WorkMetadataValidationException("media path is outside configured storage root");
+			}
 			candidate = localRoot.resolve(candidate);
 		}
 		Path normalized = candidate.toAbsolutePath().normalize();

@@ -25,6 +25,8 @@ class TikTokConfigServiceTest {
 		TikTokConfigService service = service(dao);
 
 		assertThat(service.getRiskCooldownMinutes()).isEqualTo(10);
+		assertThat(entity.getDouyinProbeSecUserId()).isEqualTo(TikTokConfigService.DEFAULT_DOUYIN_PROBE_SEC_USER_ID);
+		verify(dao).save(entity);
 	}
 
 	@Test
@@ -77,6 +79,8 @@ class TikTokConfigServiceTest {
 	private TikTokConfigService service(TikTokConfigDao dao) {
 		TikTokConfigService service = new TikTokConfigService();
 		ReflectionTestUtils.setField(service, "tikTokConfigDao", dao);
+		when(dao.save(org.mockito.ArgumentMatchers.any(TikTokConfigEntity.class)))
+				.thenAnswer(invocation -> invocation.getArgument(0));
 		return service;
 	}
 }

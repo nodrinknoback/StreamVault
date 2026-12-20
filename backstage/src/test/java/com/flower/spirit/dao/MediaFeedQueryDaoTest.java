@@ -31,8 +31,8 @@ class MediaFeedQueryDaoTest {
 				+ "(3, 'video-3', 'douyin', 'douyin', '2026-07-25 10:00:00', 1, '/v3.mp4', 'v3.mp4', ?, ?), "
 				+ "(2, 'video-2', 'douyin', 'douyin', '2026-07-25 09:00:00', 1, '/v2.mp4', 'v2.mp4', ?, ?)",
 				"x".repeat(100000), "x".repeat(100000), "y".repeat(100000), "y".repeat(100000));
-		jdbc.update("INSERT INTO biz_graphic_content(id, videoid, platformkey, platform, publishtime, createtime, images, jsonData) "
-				+ "VALUES (4, 'graphic-4', 'douyin', 'douyin', '2026-07-25 10:00:00', 1, '[\"/g4.jpg\"]', ?)",
+		jdbc.update("INSERT INTO biz_graphic_content(id, videoid, platformkey, platform, publishtime, createtime, images, markroute, jsonData) "
+				+ "VALUES (4, 'graphic-4', 'douyin', 'douyin', '2026-07-25 10:00:00', 1, '[\"/g4.jpg\"]', '/media/album', ?)",
 				"z".repeat(100000));
 		MediaFeedQueryDao dao = new MediaFeedQueryDao(jdbc);
 		MediaFeedRequest request = request("mixed", "desc");
@@ -44,6 +44,7 @@ class MediaFeedQueryDaoTest {
 		List<MediaFeedRow> second = dao.find(request, cursor, 2);
 
 		assertThat(first).extracting(MediaFeedRow::mediaKey).containsExactly("graphic:4", "video:3");
+		assertThat(first.get(0).graphicMediaRoot()).isEqualTo("/media/album");
 		assertThat(second).extracting(MediaFeedRow::mediaKey).containsExactly("video:2");
 		assertThat(jdbc.queries).hasSize(4).allSatisfy(sql -> assertThat(sql)
 				.doesNotContain("jsonData", "videoinfo", "metadataoverrides", "UNION ALL", "strftime"));
@@ -157,7 +158,7 @@ class MediaFeedQueryDaoTest {
 				+ "contenttype TEXT, authorhomepage TEXT, jsonData TEXT, videoinfo TEXT, metadataoverrides TEXT)");
 		jdbc.execute("CREATE TABLE biz_graphic_content (id INTEGER PRIMARY KEY, videoid TEXT, platformkey TEXT, platform TEXT, "
 				+ "secuid TEXT, authoruid TEXT, authorusername TEXT, uniqueid TEXT, author TEXT, authoravatar TEXT, "
-				+ "title TEXT, content TEXT, publishtime TEXT, createtime, images TEXT, sourceurl TEXT, originaladdress TEXT, "
+				+ "title TEXT, content TEXT, publishtime TEXT, createtime, images TEXT, markroute TEXT, sourceurl TEXT, originaladdress TEXT, "
 				+ "favorite TEXT, privacy TEXT, contenttype TEXT, authorhomepage TEXT, jsonData TEXT, metadataoverrides TEXT)");
 		jdbc.execute("CREATE INDEX idx_biz_video_publishtime_id ON biz_video(publishtime, id)");
 		jdbc.execute("CREATE INDEX idx_graphic_content_publishtime_id ON biz_graphic_content(publishtime, id)");

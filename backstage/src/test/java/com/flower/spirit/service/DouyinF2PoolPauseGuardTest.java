@@ -5,6 +5,7 @@ import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 import static org.mockito.ArgumentMatchers.contains;
+import static org.mockito.ArgumentMatchers.eq;
 
 import java.util.Map;
 
@@ -36,7 +37,7 @@ class DouyinF2PoolPauseGuardTest {
 		DouyinF2PoolPauseGuard guard = new DouyinF2PoolPauseGuard(cookies, controls);
 
 		guard.reconcile();
-		verify(controls).setAutomaticF2PoolPause(true, contains("最早恢复时间："));
+		verify(controls).setAutomaticF2PoolPause(eq(true), contains("最早恢复时间："));
 
 		when(cookies.douyinCookiePoolStatus()).thenReturn(Map.of("configured", 2, "available", 1,
 				"earliestCooldownUntil", 0L));
@@ -57,7 +58,7 @@ class DouyinF2PoolPauseGuardTest {
 
 		new DouyinF2PoolPauseGuard(cookies, controls).reconcile();
 
-		verify(controls, never()).setAutomaticF2PoolPause(true, contains("最早恢复时间："));
+		verify(controls, never()).setAutomaticF2PoolPause(eq(true), contains("最早恢复时间："));
 	}
 
 	private RuntimeControlSnapshot snapshot(boolean automaticPause) {

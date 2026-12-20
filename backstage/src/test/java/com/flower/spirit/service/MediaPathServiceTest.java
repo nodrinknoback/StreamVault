@@ -30,6 +30,17 @@ class MediaPathServiceTest {
 	}
 
 	@Test
+	void rejectsForeignAbsolutePathsInsteadOfAppendingThemToStorage() {
+		MediaPathService local = new MediaPathService(Path.of("media"), "/cos");
+		assertThatThrownBy(() -> local.requireOwnedLocalPath("D:\\other\\video.mp4"))
+				.isInstanceOf(WorkMetadataValidationException.class);
+		assertThatThrownBy(() -> local.requireOwnedLocalPath("\\\\server\\share\\video.mp4"))
+				.isInstanceOf(WorkMetadataValidationException.class);
+		assertThat(local.requireOwnedLocalPath("/cos/album/video.mp4"))
+				.isEqualTo(Path.of("media/album/video.mp4").toAbsolutePath().normalize());
+	}
+
+	@Test
 	void validatesStoredPathsWithoutAllowingTheStorageRootItself() {
 		assertThat(service.requireOwnedLocalPath("youtube/work/video.mp4"))
 				.isEqualTo(Path.of("C:/media/youtube/work/video.mp4").toAbsolutePath().normalize());

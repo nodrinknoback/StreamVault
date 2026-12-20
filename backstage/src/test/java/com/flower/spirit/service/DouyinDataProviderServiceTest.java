@@ -127,10 +127,9 @@ class DouyinDataProviderServiceTest {
 	}
 
 	@Test
-	void autoProfileUsesUnifiedDtkPoolEvenWhenF2IsAvailable() {
+	void autoProfileUsesUnifiedDtkPool() {
 		JSONObject expected = new JSONObject();
 		expected.put("sec_uid", "MS4-profile");
-		when(f2.fetchAuthorProfile("MS4-profile")).thenReturn(expected);
 		when(dtk.fetchAuthorProfile("MS4-profile")).thenReturn(expected);
 
 		assertThat(service.fetchAuthorProfile("MS4-profile")).isSameAs(expected);
@@ -139,25 +138,23 @@ class DouyinDataProviderServiceTest {
 	}
 
 	@Test
-	void autoProfileFallsBackToDtkWhenF2ProfileApiReturnsEmpty() {
-		JSONObject expected = new JSONObject();
-		expected.put("sec_uid", "MS4-profile");
-		when(f2.fetchAuthorProfile("MS4-profile")).thenReturn(null);
-		when(dtk.fetchAuthorProfile("MS4-profile")).thenReturn(expected);
+	void autoProfileDoesNotRequestF2WhenDtkHasNoProfile() {
+		when(dtk.fetchAuthorProfile("MS4-profile")).thenReturn(null);
 
-		assertThat(service.fetchAuthorProfile("MS4-profile")).isSameAs(expected);
+		assertThat(service.fetchAuthorProfile("MS4-profile")).isNull();
 		verify(dtk).fetchAuthorProfile("MS4-profile");
+		verify(f2, never()).fetchAuthorProfile("MS4-profile");
 	}
 
 	@Test
-	void autoUniqueIdProfileFallsBackToDtkWhenF2ProfileApiReturnsEmpty() {
+	void autoUniqueIdProfileUsesUnifiedDtkPool() {
 		JSONObject expected = new JSONObject();
 		expected.put("unique_id", "profile-user");
-		when(f2.fetchAuthorProfileByUniqueId("profile-user")).thenReturn(null);
 		when(dtk.fetchAuthorProfileByUniqueId("profile-user")).thenReturn(expected);
 
 		assertThat(service.fetchAuthorProfileByUniqueId("profile-user")).isSameAs(expected);
 		verify(dtk).fetchAuthorProfileByUniqueId("profile-user");
+		verify(f2, never()).fetchAuthorProfileByUniqueId("profile-user");
 	}
 
 	private DouyinFetchRequest request(String cookie) {

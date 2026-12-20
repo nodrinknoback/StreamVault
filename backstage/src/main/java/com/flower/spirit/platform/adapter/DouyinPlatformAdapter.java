@@ -636,11 +636,25 @@ public class DouyinPlatformAdapter implements PlatformWorkAdapter {
 
 	private String videoMediaUrl(JSONArray urls) {
 		if (urls == null || urls.isEmpty()) return null;
-		for (int i = urls.size() - 1; i >= 0; i--) {
+		// F2 often puts a web playback redirect after the direct media links.
+		// Prefer the first HTTPS video CDN URL, keeping the legacy fallback for other providers.
+		String fallback = null;
+		for (int i = 0; i < urls.size(); i++) {
 			String value = urls.getString(i);
-			if (value != null && !value.isBlank() && !isLikelyImageUrl(value)) return value;
+			if (value == null || value.isBlank() || isLikelyImageUrl(value)) continue;
+			try {
+				URI uri = URI.create(value.trim());
+				String host = uri.getHost();
+				if (host != null && uri.getUserInfo() == null && "https".equalsIgnoreCase(uri.getScheme())
+						&& host.toLowerCase(java.util.Locale.ROOT).endsWith(".douyinvod.com")) {
+					return value.trim();
+				}
+				fallback = value.trim();
+			} catch (IllegalArgumentException ignored) {
+				// Skip malformed entries without discarding usable links in the same list.
+			}
 		}
-		return null;
+		return fallback;
 	}
 
 	private String firstVideoText(JSONObject object, String... keys) {

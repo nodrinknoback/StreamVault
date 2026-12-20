@@ -64,6 +64,24 @@ class DouyinPlatformAdapterTest {
 	}
 
 	@Test
+	void prefersDirectVideoOverTrailingPlaybackRedirectInListSnapshot() throws Exception {
+		String url = "https://www.douyin.com/video/7300000000000000001";
+		String snapshot = """
+				{"aweme_detail":{"aweme_id":"7300000000000000001","video":{"play_addr":{"url_list":[
+				"https://v.douyinvod.com.invalid/other", "https://v.douyinvod.com/cover.webp",
+				"https://v1.douyinvod.com/video.mp4", "https://v2.douyinvod.com/video.mp4",
+				"https://www.douyin.com/aweme/v1/play/"]}}}}
+				""";
+		TestContext context = context(resource("video.json"), url);
+
+		WorkMetadata metadata = context.adapter.parse(new WorkParseRequest("like", url, false, snapshot));
+
+		assertThat(metadata.getMediaResources()).singleElement()
+				.extracting(WorkMediaResource::getSourceUrl).isEqualTo("https://v1.douyinvod.com/video.mp4");
+		assertThat(context.gateway.fetchCalls).isZero();
+	}
+
+	@Test
 	void treatsDtkTopLevelCoverLikeF2VideoCoverAndDownloadsIt() throws Exception {
 		String dtkSnapshot = "{\"aweme_detail\":{\"aweme_id\":\"7300000000000000001\","
 				+ "\"desc\":\"DTK video\",\"video\":{\"play_addr\":{\"url_list\":["

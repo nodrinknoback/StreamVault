@@ -2,6 +2,7 @@ import warnings
 warnings.simplefilter("ignore")
 
 import asyncio
+from datetime import datetime, timedelta, timezone
 import hashlib
 import sys
 import argparse
@@ -29,6 +30,7 @@ try:
 finally:
     os.chdir(_f2_original_working_directory)
 
+from douyin_public import public_video_detail
 from douyin_incremental import UpstreamSchemaError, envelope, paginate
 
 # 解决 GBK 编码问题
@@ -1407,6 +1409,17 @@ def _legacy_page_details(page):
 
 # 获取视频信息的方法
 async def fetch_video(cookie: str, aweme_id: str):
+    detail = await public_video_detail(aweme_id)
+    if detail:
+        created = datetime.fromtimestamp(detail["create_time"], timezone(timedelta(hours=8)))
+        print(json.dumps({
+            **_legacy_author_fields(detail),
+            "cover": detail["video"]["cover"]["url_list"],
+            "aweme_id": aweme_id, "desc": detail["desc"],
+            "video_play_addr": detail["video"]["play_addr"]["url_list"],
+            "create_time": created.strftime("%Y-%m-%d %H-%M-%S"),
+        }, ensure_ascii=False))
+        return
     kwargs = {
         "headers": {
             "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36 Edg/130.0.0.0",
@@ -1438,6 +1451,11 @@ async def fetch_video(cookie: str, aweme_id: str):
     
 # 获取视频信息的方法
 async def fetch_post_data(cookie: str, aweme_id: str, output_file: str):
+    detail = await public_video_detail(aweme_id)
+    if detail:
+        if write_to_file({"status_code": 0, "aweme_detail": detail}, output_file):
+            print("stream-vault-ok")
+        return
     kwargs = {
         "headers": {
             "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36 Edg/130.0.0.0",
@@ -1459,6 +1477,10 @@ async def fetch_post_data(cookie: str, aweme_id: str, output_file: str):
 # Return one raw work as JSON without creating an output file. The Java adapter
 # uses this path for parse/preview so media and persistence remain side-effect free.
 async def fetch_work_data(cookie: str, aweme_id: str):
+    detail = await public_video_detail(aweme_id)
+    if detail:
+        print(json.dumps({"status_code": 0, "aweme_detail": detail}, ensure_ascii=False))
+        return
     diagnostics = {"workId": str(aweme_id)}
     async with InstrumentedDouyinCrawler(douyin_kwargs(cookie)) as crawler:
         crawler.bogus_manager = XBogusManager
